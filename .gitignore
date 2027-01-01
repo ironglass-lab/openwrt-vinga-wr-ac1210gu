@@ -32,3 +32,6 @@ files.off/
 *.rej
 *~
 .*.swp
+
+/openwrt-*/
+build.log

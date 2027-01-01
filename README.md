@@ -2,7 +2,7 @@
 
 **Language:** **English** · [Українська](README.uk.md) · [Русский](README.ru.md)
 
-Unofficial build **based on OpenWrt 25.12.6**. It is not a product of the OpenWrt project and is
+Unofficial build **based on OpenWrt 25.12.7**. It is not a product of the OpenWrt project and is
 not supported by it. Everything described here has been tested on two real routers, but you
 flash at your own risk.
 
@@ -293,8 +293,11 @@ Log: `logread | grep -E 'wifitimer|ledtimer|wps-button'`.
 | `usr/bin/leds on\|off\|toggle` | all LEDs, including port LEDs |
 | `etc/banner` | SSH login banner |
 
-`99-vinga` also runs **after an upgrade with settings kept** — after upgrading,
-check the Wi-Fi country.
+`99-vinga` runs once: it leaves the marker `vinga_defaults='1'` in `/etc/config/system`,
+and on an upgrade with settings kept the script changes nothing. Routers flashed with a build
+older than 25.12.7-1 do not have the marker yet, so the script runs once more on the first such
+upgrade. To avoid that, before upgrading:
+`uci set system.@system[0].vinga_defaults='1'; uci commit system`.
 
 ## 9. Building
 
@@ -315,7 +318,7 @@ bash build.sh
 ```
 
 `build.sh`: sets `umask 022` (files in the image get 644/755 whatever your system umask is),
-clones OpenWrt `v25.12.6` into `openwrt/`, applies the board patch, copies `files/`
+clones OpenWrt `v25.12.7` into `openwrt/`, applies the board patch, copies `files/`
 (fixing permissions), copies `packages/` into `openwrt/package/`, updates feeds, puts
 `diffconfig` into `.config`, runs `make defconfig`, builds.
 
@@ -437,12 +440,15 @@ uci set fstab.extroot.check_fs='1'
 uci set fstab.rwm=mount
 uci set fstab.rwm.device="$(sed -n -e '/\s\/overlay\s/s/\s.*//p' /etc/mtab)"
 uci set fstab.rwm.target='/rwm'
+uci set fstab.@global[0].delay_root='15'   # wait for the drive at boot (needed with a USB hub)
 uci commit fstab
 mount /dev/sda1 /mnt && tar -C /overlay -cf - . | tar -C /mnt -xf - && umount /mnt
 reboot
 ```
 
 The drive may also hold existing data (ext4): extroot sits alongside it in the `upper/` and `work/` directories.
+The drive can also be formatted whole, without a partition (`/dev/sda`) — then use `/dev/sda`
+instead of `/dev/sda1` everywhere.
 
 ### 11.2. After a firmware upgrade
 
@@ -450,14 +456,27 @@ On the **first** boot after an upgrade the router starts from internal storage: 
 are unpacked later than extroot is looked for. Before the next reboot:
 
 ```sh
-mount /dev/sda1 /mnt
-mv /mnt/upper /mnt/upper.old && mv /mnt/work /mnt/work.old   # don't delete the old ones right away
+DEV=$(block info | sed -n 's/^\(\/dev\/[^:]*\):.*LABEL="extroot".*/\1/p')   # /dev/sda1 or /dev/sda
+echo "$DEV"                                  # empty: the drive has no extroot label, set it by hand
+mount "$DEV" /mnt
+V=$(date +%Y%m%d)                            # suffix: don't overwrite an earlier upper.old
+mv /mnt/upper /mnt/upper-$V && mv /mnt/work /mnt/work-$V   # keep the old ones for rollback
 tar -C /overlay -cf - . | tar -C /mnt -xf -
 umount /mnt && reboot
-df -h /overlay                                               # should show the drive's size
 ```
 
-Then reinstall the packages that are not in the firmware (`mc terminfo openssh-sftp-server`, etc.).
+After the reboot `df -h /overlay` should show the drive's size. Then reinstall the packages that
+were on the drive but are not in the firmware (one at a time, so one failure does not stop the
+rest; lines with `=` are pinned versions and are skipped):
+
+```sh
+apk update
+for p in $(grep -v '=' /overlay/upper-YYYYMMDD/etc/apk/world); do
+  apk info -e "$p" >/dev/null || apk add "$p"
+done
+```
+
+Kernel modules (`kmod-*`) from the official repository will not install this way (see [13](#13-pitfalls), item 4).
 
 ## 12. Performance and limitations
 
@@ -499,6 +518,10 @@ iperf3 measurements, Redmi Note 13 Pro 5G phone (2×2), 5 GHz channel 100, 80 MH
 8. **A foreign DHCP server on the LAN** disables the router's DHCP (`dnsmasq` probes the network) — `uci set dhcp.lan.force=1`.
 9. **Busybox ash without Unicode**: Backspace after Cyrillic characters "eats" the prompt — this is display-only.
    Fixed by using `bash` or enabling the Unicode option in busybox at build time.
+10. **Extroot did not mount after a reboot** (the drive's packages are missing, `df -h /overlay`
+    shows ~4 MB): the drive was not ready in time, especially behind a USB hub. Increase
+    `fstab.@global[0].delay_root` (e.g. to 15) and do not change settings until extroot is back —
+    otherwise they go to internal storage.
 
 ## 14. Repository layout and licenses
 

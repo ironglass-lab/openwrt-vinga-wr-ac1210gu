@@ -1,15 +1,29 @@
 #!/bin/bash
-# Сборка OpenWrt 25.12.6 для Vinga WR-AC1210GU. Запускать из этой папки.
+# Сборка OpenWrt 25.12.7 для Vinga WR-AC1210GU. Запускать из этой папки.
 set -e
 # права файлов в образе 644/755 независимо от umask системы (Ubuntu даёт 002 → 664)
 umask 022
 HERE="$(cd "$(dirname "$0")" && pwd)"
-TAG=v25.12.6
+TAG=v25.12.7
 
 if [ ! -d "$HERE/openwrt" ]; then
   git clone -b "$TAG" --depth 1 https://github.com/openwrt/openwrt.git "$HERE/openwrt"
 fi
 cd "$HERE/openwrt"
+
+# дерево от другой версии OpenWrt не переиспользуем: патч платы и старые объекты смешаются
+CUR="$(git describe --tags --exact-match 2>/dev/null || echo '?')"
+if [ "$CUR" != "$TAG" ]; then
+  echo "!!! openwrt/ = $CUR, а нужно $TAG" >&2
+  echo "    переименуйте старое дерево и запустите снова: mv openwrt openwrt-${CUR#v}" >&2
+  echo "    (папку dl/ можно потом перенести в новое дерево, чтобы не качать заново)" >&2
+  exit 1
+fi
+
+# права дерева: если openwrt/ клонировали вручную с umask 002, файлы 664/775 попадут в образ
+find . \( -path ./build_dir -o -path ./staging_dir -o -path ./dl -o -path ./feeds \
+          -o -path ./tmp -o -path ./bin \) -prune -o \
+       \( -type f -o -type d \) -perm /022 -print0 | xargs -0r chmod go-w
 
 # патч с поддержкой платы (dts + описание образа); повторный запуск не ломает
 if ! grep -q vinga_wr-ac1210gu target/linux/ramips/image/mt7621.mk; then

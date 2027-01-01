@@ -3,6 +3,8 @@
 # Usage: bash tools/compare-images.sh OLD.bin NEW.bin
 # Needs python3 and unsquashfs (from the OpenWrt tree or: sudo apt install squashfs-tools).
 set -e
+# English messages from diff/find regardless of the system language (section 3 parses them)
+export LC_ALL=C
 OLD="$1"; NEW="$2"
 [ -f "$OLD" ] && [ -f "$NEW" ] || { echo "usage: bash compare-images.sh OLD.bin NEW.bin"; exit 1; }
 
@@ -38,7 +40,13 @@ for img in "$OLD" "$NEW"; do
   off=$(offset "$img")
   [ -n "$off" ] || { echo "no squashfs found in $img"; exit 1; }
   dd if="$img" of="$W/$tag.sqsh" bs=4k iflag=skip_bytes skip="$off" status=none
-  "$US" -q -n -d "$W/$tag" "$W/$tag.sqsh" >/dev/null 2>&1 || "$US" -n -d "$W/$tag" "$W/$tag.sqsh" >/dev/null
+  rm -rf "$W/$tag"
+  if ! "$US" -n -d "$W/$tag" "$W/$tag.sqsh" >"$W/$tag.log" 2>&1; then
+    # without root unsquashfs cannot create device nodes (dev/console) - not a reason to stop
+    if grep -v 'dev/console' "$W/$tag.log" | grep -qiE 'error|failed|cannot'; then
+      cat "$W/$tag.log"; exit 1
+    fi
+  fi
   echo "$tag: $(basename "$img")  md5 $(md5sum < "$img" | cut -c1-32)  squashfs @ $off  entries: $(find "$W/$tag" | wc -l)"
 done
 

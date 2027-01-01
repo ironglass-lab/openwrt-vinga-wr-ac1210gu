@@ -1,6 +1,10 @@
 #!/bin/sh
 # Vinga WR-AC1210GU: выполняется один раз после прошивки/сброса настроек
 
+# после обновления с сохранением настроек не трогаем то, что пользователь уже поменял
+# (метка в /etc/config/system переживает sysupgrade; при сбросе настроек её нет)
+[ "$(uci -q get system.@system[0].vinga_defaults)" = 1 ] && exit 0
+
 # ускорение: flow offloading (программный + аппаратный PPE), packet steering
 uci -q set firewall.@defaults[0].flow_offloading='1'
 uci -q set firewall.@defaults[0].flow_offloading_hw='1'
@@ -29,8 +33,11 @@ for r in $(uci show firewall | sed -n "s/^firewall\.\(@rule\[[0-9]*\]\)\.name='A
 	uci set firewall.$r.enabled='0'
 done
 
+uci -q set system.@system[0].vinga_defaults='1'
+
 uci commit firewall
 uci commit network
 uci commit wireless
 uci commit dhcp
+uci commit system
 exit 0
